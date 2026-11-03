@@ -10,13 +10,13 @@ Drop a row of `<video>` elements into a container, point this at the container, 
 
 ```html
 <div id="hero">
-  <video preload="auto" muted playsinline>
+  <video preload="none" poster="clip-1.jpg" muted playsinline>
     <source src="clip-1.mp4" type="video/mp4">
   </video>
-  <video preload="auto" muted playsinline>
+  <video preload="none" poster="clip-2.jpg" muted playsinline>
     <source src="clip-2.mp4" type="video/mp4">
   </video>
-  <video preload="auto" muted playsinline>
+  <video preload="none" poster="clip-3.jpg" muted playsinline>
     <source src="clip-3.mp4" type="video/mp4">
   </video>
 </div>
@@ -32,7 +32,7 @@ That's the whole API.
 ## What it does
 
 - **Plays one clip at a time.** Children of the root are taken in DOM order.
-- **Lazy-loads the rest.** Browsers usually only buffer the *playing* video. When one starts, the next one's `load()` is kicked, so by the time the current finishes, the next is ready.
+- **Lazy-loads the rest.** When a clip starts, only the *next* one is told to buffer (its `preload` raised to `auto`, then `load()`), so by the time the current finishes, the next is ready — and clips further down download nothing until their turn.
 - **Loops the current while next is still buffering.** No black-frame stalls. Once the next is ready, it takes over on the following `ended`.
 - **Pauses when offscreen.** An `IntersectionObserver` on the root pauses the active video when it scrolls out of view and resumes when it scrolls back in.
 - **Tags state in CSS.** The currently-active video gets `.is-playing` or `.is-paused` — use these in your own styles for fades, overlays, etc.
@@ -79,14 +79,16 @@ teardown();
 
 ## Markup recommendations
 
-- Use `preload="auto"` on every video. It's a hint browsers may ignore, but you give the lazy-load logic the best chance of finding things already-warm.
+- Use `preload="none"` and a `poster` on every video. With `preload="auto"`, current Chromium, Firefox and WebKit buffer *every* clip at once — five clips, five downloads, before the first has finished. With `none`, nothing downloads until a clip is about to play: the module starts the first, and raises the next one's `preload` to `auto` as each clip begins. The poster (the clip's first frame) fills the gap while the first clip loads, and stays as the still frame if playback never starts.
+- `preload="auto"` still works — the playlist behaves the same, it just costs every clip's bytes on page load.
 - Use `muted` and `playsinline` — without them, mobile and autoplay policies will reject `play()`.
 - Don't put `loop` on the videos. The script chains them on `ended`; `loop` would prevent that event from firing.
+- List the smaller format first. The browser takes the first `<source>` it can play.
 
 ```html
-<video preload="auto" muted playsinline>
+<video preload="none" poster="clip.jpg" muted playsinline>
+  <source src="clip.webm" type='video/webm; codecs="vp9"'>
   <source src="clip.mp4" type="video/mp4">
-  <source src="clip.webm" type="video/webm">
 </video>
 ```
 
@@ -110,12 +112,12 @@ The currently active video carries `.is-playing` or `.is-paused`. Stack the vide
 
 ## Why this exists
 
-A common hero pattern: several short clips that play back-to-back as a moving background. The naive implementation — five `<video>` tags with `preload="auto"` and a sequencer that swaps them on `ended` — falls into two traps:
+A common hero pattern: several short clips that play back-to-back as a moving background. The naive implementation — five `<video>` tags and a sequencer that swaps them on `ended` — falls into two traps:
 
-1. **Browsers don't actually preload non-playing videos.** `preload="auto"` is advisory. In practice only the playing video buffers; the others stay at `readyState 0`. The naive sequencer waits for `canplaythrough` on the next clip and waits forever.
+1. **`preload` is a hint, and both ends of it hurt.** With `preload="auto"`, browsers buffer every clip on page load, whether it plays in five seconds or never. With `preload="none"`, a clip that hasn't been played sits at `readyState 0` — and even `load()` may not move it past "can play" (Firefox honours `none` after `load()`). The naive sequencer either downloads everything up front or waits for a `canplaythrough` that never comes.
 2. **`canplaythrough` is a fire-and-forget event.** If it fires before your handler attaches (a real race with small clips), you'll never observe it.
 
-This module fixes both: it seeds readiness from `readyState` *and* listens for the event, and it actively triggers `next.load()` when the current clip starts playing.
+This module fixes both: it seeds readiness from `readyState` *and* listens for the event, and when a clip starts playing it raises the next clip's `preload` to `auto` and calls `load()` — so exactly one clip buffers ahead.
 
 ## Contributing
 

@@ -25,13 +25,13 @@ CI (`.github/workflows/ci.yml`) does only smoke checks: `node --check index.js`,
 
 The naive "swap video on `ended`" approach has two failure modes that drive almost every design choice in `index.js`. Understanding them is the difference between editing this file safely and breaking the core invariant.
 
-1. **`preload="auto"` is advisory; non-playing videos sit at `readyState 0`.** Browsers typically only buffer the *playing* clip. Waiting for `canplaythrough` on videos 2..N loops forever unless something kicks them.
+1. **`preload` is a hint, and neither value is safe on its own.** With `preload="auto"`, Chromium, Firefox and WebKit all buffer every clip on page load (measured 2026-11-03: five clips, 8.9 MB, all at `readyState 4` within 1.5 s). With `preload="none"` — the recommended markup — an unplayed clip sits at `readyState 0`, and `load()` alone may not take it to `canplaythrough`: Firefox honours `none` after `load()` (one stall in eight runs), and Chromium suspends and restarts the fetch (40–60 % extra bytes). Waiting for `canplaythrough` on the next clip loops forever unless something raises its hint.
 2. **`canplaythrough` is fire-and-forget.** With small clips and `preload="auto"`, it can fire before the listener attaches — gone by the time the handler runs.
 
 The module handles both by:
 
 - **Seeding readiness from both directions.** `video.canplaythru` is set from `readyState >= 4` AT init (catches the already-fired case) AND updated by the `canplaythrough` listener (keeps it accurate as buffering progresses). Don't replace one with the other — the race needs both.
-- **Actively triggering `next.load()` when the current clip starts playing** (in `onPlay`), and again in `onEnded` if next still isn't ready. This is what defeats the `readyState 0` trap.
+- **Warming exactly one clip ahead.** `warm(next)` runs when the current clip starts playing (`onPlay`) and again in `onEnded` if next still isn't ready: it raises `next.preload` to `auto` and calls `load()` when `readyState` is 0. Raising the hint is what makes `preload="none"` markup work across engines; don't reduce it back to a bare `load()`. Clips further down keep `none` and download nothing.
 - **Looping the current clip on `ended` when next isn't ready** (rewind + replay) instead of stalling. A later `ended` iteration takes over once `next.canplaythru` flips true. This is the "no black frame" guarantee.
 
 `IntersectionObserver` on the root handles pause-when-offscreen. It targets the active video by querying for `.${cls.playing}, .${cls.paused}` — those CSS class names are not just hooks for the host site's styling, they're how the module re-finds the active element after scroll changes. Renaming `classNames.playing`/`paused` via options is fine; just know the observer relies on the same names.

@@ -69,7 +69,7 @@ export default function lazyVideoBackgrounds(root, options = {}) {
       // sit at readyState 0 forever. Explicitly start the next one
       // buffering — without this, canplaythrough never fires for
       // videos 2..N and we'd loop on this one indefinitely.
-      if (next !== video && next.readyState === 0) next.load();
+      if (next !== video) warm(next);
     };
 
     const onPause = () => {
@@ -85,7 +85,7 @@ export default function lazyVideoBackgrounds(root, options = {}) {
       } else {
         // Next clip still buffering — loop current and nudge next to
         // keep loading. A later iteration escapes once it's ready.
-        if (next.readyState === 0) next.load();
+        warm(next);
         video.currentTime = 0;
         video.play().catch(noop);
       }
@@ -127,6 +127,27 @@ export default function lazyVideoBackgrounds(root, options = {}) {
   }
 
   return () => teardowns.forEach(fn => fn());
+}
+
+/**
+ * Start `video` buffering toward canplaythrough.
+ *
+ * `load()` alone is not enough under `preload="none"` — the markup that
+ * keeps a page from downloading every clip up front. The spec lets an
+ * engine honour that hint even after `load()`, and Firefox does: it buffers
+ * a little and stops below HAVE_ENOUGH_DATA, so canplaythrough never fires
+ * and the playlist loops one clip forever. Raising the hint to "auto" on
+ * the one clip that plays next is what makes the lazy markup safe; every
+ * clip further down the list keeps its "none" and downloads nothing.
+ *
+ * Setting `preload` also resumes a load the engine suspended earlier, so
+ * a clip stuck partway (readyState 1–3) recovers on the next `ended`.
+ *
+ * @docs README.md#markup-recommendations
+ */
+function warm(video) {
+  if (video.preload !== 'auto') video.preload = 'auto';
+  if (video.readyState === 0) video.load();
 }
 
 function noop() {}
