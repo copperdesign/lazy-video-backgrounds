@@ -149,8 +149,9 @@ gh release create vX.Y.Z --generate-notes
 
 The `release.yml` GitHub Actions workflow handles the rest: it smoke-checks
 the module, verifies the tag matches `package.json`, and publishes to npm
-with provenance. Requires an `NPM_TOKEN` repo secret minted from the
-`copperdesign` npm account.
+with provenance. It authenticates through npm Trusted Publishing (OIDC),
+so there is no token to rotate; the trusted publisher is configured on the
+package's settings page on npmjs.com.
 
 ## License
 
