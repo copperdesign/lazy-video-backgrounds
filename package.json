@@ -1,6 +1,6 @@
 {
   "name": "@copperdesign/lazy-video-backgrounds",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Sequentially-looping background-video playlist with progressive lazy loading and pause-when-offscreen.",
   "type": "module",
   "main": "index.js",
