@@ -1,4 +1,4 @@
-/*! lazy-video-backgrounds — v0.1.0 - 2026-06-15
+/*! lazy-video-backgrounds — v0.2.1 - 2026-11-30
  * https://copperdesign.github.io/
  *
  * Copyright (c) 2026 Christian Fillies;
