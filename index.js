@@ -8,9 +8,10 @@
  * Sequentially-looping background-video playlist.
  *
  * Given a root element with N <video> children, plays one at a time and
- * advances to the next as soon as it's ready. While the next is still
- * buffering, the current one loops — so the user always sees motion
- * instead of a stall. When the root scrolls out of view, playback pauses.
+ * advances to the next when the current one ends. If the next clip is not
+ * ready then, the playlist advances anyway (`advanceWhenNotReady`, default
+ * true) and may stall briefly while it buffers. When the root scrolls out
+ * of view, playback pauses.
  *
  * @docs README.md
  */
@@ -25,6 +26,13 @@ const defaults = {
   random: true,
   // Pause when the root scrolls out of the viewport.
   pauseWhenOffscreen: true,
+  // At 'ended', advance to the next clip even if it is not ready yet (it
+  // starts from 0 and may stall briefly while buffering). Engines that
+  // never preload a non-playing clip (iOS Safari, data saver, slow links)
+  // never report it ready, so waiting would replay one clip forever.
+  // False restores the legacy behaviour: loop the current clip until the
+  // next one reports ready.
+  advanceWhenNotReady: true,
   // CSS hooks the host site can style. Customize if these clash.
   classNames: {
     playing: 'is-playing',
@@ -75,8 +83,7 @@ export default function lazyVideoBackgrounds(root, options = {}) {
       markPlaying(video);
       // Browsers typically only preload the *playing* clip; the others
       // sit at readyState 0 forever. Explicitly start the next one
-      // buffering — without this, canplaythrough never fires for
-      // videos 2..N and we'd loop on this one indefinitely.
+      // buffering, so it is usually ready by the time this clip ends.
       if (next !== video) warm(next);
     };
 
@@ -94,19 +101,25 @@ export default function lazyVideoBackgrounds(root, options = {}) {
       if (advanced.has(video)) return;
       advanced.add(video);
       video.classList.remove(cls.playing, cls.paused);
-      if (next.canplaythru) {
+      // Readiness is judged NOW. The canplaythru flag is only a seed plus an
+      // event echo; engines that don't preload an idle clip never fire the
+      // event, so the live readyState must count too.
+      const nextIsReady = next.canplaythru || next.readyState >= READY_ENOUGH;
+      if (nextIsReady || opts.advanceWhenNotReady) {
+        if (!nextIsReady) warm(next); // keep buffering while it starts
         // A clip that ended without a `pause` (see onTimeUpdate) is still
         // "playing" to WebKit — stop it, or it keeps running behind next.
         if (!video.paused) video.pause();
         // An already-ended clip fires no `play` event when started again
         // in WebKit, so the playing class is set here rather than in onPlay.
         advanced.delete(next);
-        if (next.ended) next.currentTime = 0;
+        // A clip that already played (wrap-around, replay) starts over.
+        if (next.ended || next.currentTime > 0) next.currentTime = 0;
         markPlaying(next);
         next.play().catch(noop);
       } else {
-        // Next clip still buffering — loop current and nudge next to
-        // keep loading. A later iteration escapes once it's ready.
+        // Legacy mode (advanceWhenNotReady: false): loop current and nudge
+        // next to keep loading. A later iteration escapes once it's ready.
         warm(next);
         video.currentTime = 0;
         advanced.delete(video);
@@ -184,7 +197,14 @@ export default function lazyVideoBackgrounds(root, options = {}) {
  */
 function warm(video) {
   if (video.preload !== 'auto') video.preload = 'auto';
-  if (video.readyState === 0) video.load();
+  // load() restarts the resource selection algorithm and throws away
+  // whatever was downloaded, so call it at most once per clip and never on
+  // one that is already fetching (networkState LOADING = 2). The flag
+  // covers the gap before networkState flips: load() is asynchronous.
+  if (video.readyState === 0 && video.networkState !== 2 && !video.lvbLoadRequested) {
+    video.lvbLoadRequested = true;
+    video.load();
+  }
 }
 
 function noop() {}

@@ -101,8 +101,8 @@ There's no test suite — the module is exercised against `example.html`
 and real sites. Before opening a PR:
 
 1. Open `example.html` in a fresh browser and confirm the playlist
-   sequences cleanly, loops the active clip when the next isn't ready,
-   and pauses when you scroll the container out of view.
+   sequences cleanly, advances even when the next clip isn't ready (or
+   loops the active clip with `advanceWhenNotReady: false`), and pauses when you scroll the container out of view.
 2. Test in at least one non-Chromium browser (Safari or Firefox). Mobile
    Safari catches the most autoplay-policy edge cases — if you can,
    spot-check it.

@@ -6,7 +6,7 @@
 
 Sequentially-looping background-video playlist with progressive lazy loading and pause-when-offscreen.
 
-Drop a row of `<video>` elements into a container, point this at the container, and they'll play one at a time, loop the current one while the next buffers, and pause automatically when you scroll away. No framework. No build step. ~1 KB minified.
+Drop a row of `<video>` elements into a container, point this at the container, and they'll play one at a time, advance when each one ends (even if the next is still buffering), and pause automatically when you scroll away. No framework. No build step. ~1 KB minified.
 
 ```html
 <div id="hero">
@@ -33,7 +33,8 @@ That's the whole API.
 
 - **Plays one clip at a time.** Children of the root are taken in DOM order.
 - **Lazy-loads the rest.** When a clip starts, only the *next* one is told to buffer (its `preload` raised to `auto`, then `load()`), so by the time the current finishes, the next is ready — and clips further down download nothing until their turn.
-- **Loops the current while next is still buffering.** No black-frame stalls. Once the next is ready, it takes over on the following `ended`.
+- **Advances on `ended`, judging readiness live.** The next clip counts as ready if its `readyState` is `HAVE_ENOUGH_DATA` or `canplaythrough` fired. If it isn't ready (iOS Safari, data saver and slow links never preload an idle clip), it starts anyway from 0 and may stall briefly while it buffers — better than replaying one clip forever. Set `advanceWhenNotReady: false` for the legacy behaviour (loop the current clip until the next reports ready).
+- **Restarts replayed clips.** A clip that already played (wrap-around) starts again from 0; a one-clip playlist loops itself.
 - **Pauses when offscreen.** An `IntersectionObserver` on the root pauses the active video when it scrolls out of view and resumes when it scrolls back in.
 - **Tags state in CSS.** The currently-active video gets `.is-playing` or `.is-paused` — use these in your own styles for fades, overlays, etc.
 
@@ -64,6 +65,7 @@ The container element. Its direct `<video>` children are the playlist. Non-video
 | `autoplay` | `true` | Pick a starting clip and play it on init. Set `false` to take over playback control yourself. |
 | `random` | `true` | Starting clip is random. Set `false` to start at the first child. |
 | `pauseWhenOffscreen` | `true` | Pause the active video when the root scrolls out of the viewport. |
+| `advanceWhenNotReady` | `true` | At `ended`, move on to the next clip even if it hasn't buffered enough (brief stall possible). `false` loops the current clip until the next is ready — which never happens on engines that don't preload idle clips. |
 | `classNames.playing` | `'is-playing'` | Class added to the active, playing video. |
 | `classNames.paused` | `'is-paused'` | Class added to the active, paused video. |
 
@@ -117,7 +119,7 @@ A common hero pattern: several short clips that play back-to-back as a moving ba
 1. **`preload` is a hint, and both ends of it hurt.** With `preload="auto"`, browsers buffer every clip on page load, whether it plays in five seconds or never. With `preload="none"`, a clip that hasn't been played sits at `readyState 0` — and even `load()` may not move it past "can play" (Firefox honours `none` after `load()`). The naive sequencer either downloads everything up front or waits for a `canplaythrough` that never comes.
 2. **`canplaythrough` is a fire-and-forget event.** If it fires before your handler attaches (a real race with small clips), you'll never observe it.
 
-This module fixes both: it seeds readiness from `readyState` *and* listens for the event, and when a clip starts playing it raises the next clip's `preload` to `auto` and calls `load()` — so exactly one clip buffers ahead.
+This module fixes both: it seeds readiness from `readyState` *and* listens for the event, and when a clip starts playing it raises the next clip's `preload` to `auto` and calls `load()` (once, and never on a clip that is already fetching, so buffered data isn't discarded) — so exactly one clip buffers ahead. Readiness is re-read from `readyState` at `ended`, and an unready next clip no longer blocks the playlist.
 
 ## Contributing
 
