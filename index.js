@@ -50,6 +50,14 @@ export default function lazyVideoBackgrounds(root, options = {}) {
   if (!videos.length) return noop;
 
   const teardowns = [];
+  // Clips whose current play-through already advanced the playlist.
+  // Cleared on `play` / `seeked` when the clip starts a new one.
+  const advanced = new WeakSet();
+
+  const markPlaying = (video) => {
+    videos.forEach(v => v.classList.remove(cls.paused, cls.playing));
+    video.classList.add(cls.playing);
+  };
 
   videos.forEach((video, i) => {
     const next = videos[(i + 1) % videos.length];
@@ -63,8 +71,8 @@ export default function lazyVideoBackgrounds(root, options = {}) {
     const onCanPlay = () => { video.canplaythru = true; };
 
     const onPlay = () => {
-      videos.forEach(v => v.classList.remove(cls.paused));
-      video.classList.add(cls.playing);
+      advanced.delete(video);
+      markPlaying(video);
       // Browsers typically only preload the *playing* clip; the others
       // sit at readyState 0 forever. Explicitly start the next one
       // buffering — without this, canplaythrough never fires for
@@ -73,34 +81,63 @@ export default function lazyVideoBackgrounds(root, options = {}) {
     };
 
     const onPause = () => {
+      // A clip we stopped ourselves in advance(): its late `pause` event
+      // must not strip the playing class from the clip that took over.
+      if (advanced.has(video)) return;
       videos.forEach(v => v.classList.remove(cls.playing));
       video.classList.add(cls.paused);
     };
 
-    const onEnded = () => {
+    const advance = () => {
+      // `ended` and the timeupdate fallback below can both report the same
+      // play-through; run the advance once per play-through.
+      if (advanced.has(video)) return;
+      advanced.add(video);
       video.classList.remove(cls.playing, cls.paused);
       if (next.canplaythru) {
-        video.pause();
+        // A clip that ended without a `pause` (see onTimeUpdate) is still
+        // "playing" to WebKit — stop it, or it keeps running behind next.
+        if (!video.paused) video.pause();
+        // An already-ended clip fires no `play` event when started again
+        // in WebKit, so the playing class is set here rather than in onPlay.
+        advanced.delete(next);
+        if (next.ended) next.currentTime = 0;
+        markPlaying(next);
         next.play().catch(noop);
       } else {
         // Next clip still buffering — loop current and nudge next to
         // keep loading. A later iteration escapes once it's ready.
         warm(next);
         video.currentTime = 0;
+        advanced.delete(video);
+        markPlaying(video);
         video.play().catch(noop);
       }
     };
 
+    // WebKit (Safari, every iOS browser) fires `pause` and `ended` only the
+    // FIRST time a given <video> reaches its end. On later laps the clip
+    // sits on its last frame with ended=true, paused=false and no event, so
+    // an `ended`-only sequencer froze after one lap. `timeupdate` still
+    // fires there. Other engines have paused=true by then and never match.
+    const onTimeUpdate = () => { if (video.ended && !video.paused) advance(); };
+    // A rewind starts a new play-through even when no `play` event follows.
+    const onSeeked = () => { advanced.delete(video); };
+
     video.addEventListener('canplaythrough', onCanPlay);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
-    video.addEventListener('ended', onEnded);
+    video.addEventListener('ended', advance);
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('seeked', onSeeked);
 
     teardowns.push(() => {
       video.removeEventListener('canplaythrough', onCanPlay);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
-      video.removeEventListener('ended', onEnded);
+      video.removeEventListener('ended', advance);
+      video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('seeked', onSeeked);
     });
   });
 

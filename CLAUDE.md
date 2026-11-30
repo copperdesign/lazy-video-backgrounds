@@ -19,6 +19,8 @@ The `clips/` directory referenced by `example.html` is gitignored — drop a few
 
 File-protocol won't work (ES modules require `http(s)://`).
 
+`test/sequence.mjs` is a headless check that the playlist keeps advancing for 3 laps (the WebKit regression) and that `teardown()` stops it. It is not published and not run by CI; Playwright is not a dependency, so point `PLAYWRIGHT_PATH` at an install (see the script header).
+
 CI (`.github/workflows/ci.yml`) does only smoke checks: `node --check index.js`, validates `package.json`, confirms the `exports` map points at a real file, and asserts the `/*! ... */` license banner on line 1 is intact. Run any of these locally if you suspect breakage.
 
 ## Architecture — the non-obvious parts
@@ -32,6 +34,7 @@ The module handles both by:
 
 - **Seeding readiness from both directions.** `video.canplaythru` is set from `readyState >= 4` AT init (catches the already-fired case) AND updated by the `canplaythrough` listener (keeps it accurate as buffering progresses). Don't replace one with the other — the race needs both.
 - **Warming exactly one clip ahead.** `warm(next)` runs when the current clip starts playing (`onPlay`) and again in `onEnded` if next still isn't ready: it raises `next.preload` to `auto` and calls `load()` when `readyState` is 0. Raising the hint is what makes `preload="none"` markup work across engines; don't reduce it back to a bare `load()`. Clips further down keep `none` and download nothing.
+- **Advancing on `ended` OR `timeupdate` with `ended && !paused`, once per play-through.** WebKit (Safari, every iOS browser) fires `pause`/`ended` only the first time a given `<video>` reaches its end; on later laps it sits on its last frame with no event, so an `ended`-only advance freezes after one lap. The `advanced` WeakSet dedupes the two signals and is cleared on `play`/`seeked`. `advance()` sets the playing class itself and pauses the stale clip, because WebKit fires no `play` for a clip it still counts as playing. `onPause` ignores clips in `advanced` so that pause can't strip the class from the new clip.
 - **Looping the current clip on `ended` when next isn't ready** (rewind + replay) instead of stalling. A later `ended` iteration takes over once `next.canplaythru` flips true. This is the "no black frame" guarantee.
 
 `IntersectionObserver` on the root handles pause-when-offscreen. It targets the active video by querying for `.${cls.playing}, .${cls.paused}` — those CSS class names are not just hooks for the host site's styling, they're how the module re-finds the active element after scroll changes. Renaming `classNames.playing`/`paused` via options is fine; just know the observer relies on the same names.
